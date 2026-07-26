@@ -4,11 +4,11 @@
 >
 > RaceSystem은 Raspberry Pi, ESP32, Windows GUI를 이용하여 자율주행 대회를 운영하기 위한 통합 플랫폼입니다.
 
-# 🏁 race-core
+# 🏁 race-server
 
 > **ROS2 기반 대회 운영 Core 시스템**
 
-`race-core`는 RaceSystem의 핵심 프로그램입니다.
+`race-server`는 RaceSystem의 핵심 프로그램입니다.
 
 Raspberry Pi에서 실행되며 경기 진행, 시간 측정, 순위 계산, 장치 제어, 데이터 저장 등 모든 핵심 기능을 담당합니다.
 
