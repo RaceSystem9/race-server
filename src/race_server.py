@@ -13,6 +13,7 @@ import sys
 import time
 import shutil
 import tempfile
+import random
 
 from datetime import datetime
 from pathlib import Path
@@ -242,6 +243,7 @@ COLOR_MAP = {
     "YELLOW": 1,
     "ARROW": 2,
     "GREEN": 3,
+    "GREEN_ARROW": 4,
     "OFF": 100,
     "BLINK": 101,
     "ALL_OFF": 102,
@@ -258,7 +260,7 @@ MAIN_EVENT_LOOP = None
 # [2. ROS2 Integrated Node] 신호등 및 Gate Sensor 통합 노드
 # =============================================================================
 class IntegratedControlNode(Node):
-    MIN_LAP_INTERVAL_MS = 10_000.0
+    MIN_LAP_INTERVAL_MS = 5_000.0
 
     def __init__(self):
         super().__init__("integrated_control_node")
@@ -274,6 +276,7 @@ class IntegratedControlNode(Node):
         self._lap_timer_finished = False
         self._lap_run_start_ms: float | None = None
         self._lap_times_ms: list[float | None] = [None, None, None]
+        self._first_lap_traffic_command: int | None = None
         # 장치 식별자 키: (device_id, sensor_id) -> last_heartbeat_time
         self.device_heartbeats: Dict[Tuple[int, int], float] = {}
 
@@ -455,6 +458,7 @@ class IntegratedControlNode(Node):
                 self._lap_timer_finished = False
                 self._lap_run_start_ms = now_ms
                 self._lap_times_ms = [None, None, None]
+                self._first_lap_traffic_command = None
                 return
 
             if status in {"IDLE", "READY", "COUNTDOWN", "EMERGENCY"} and previous != status:
@@ -462,6 +466,7 @@ class IntegratedControlNode(Node):
                 self._lap_timer_finished = False
                 self._lap_run_start_ms = None
                 self._lap_times_ms = [None, None, None]
+                self._first_lap_traffic_command = None
 
     def _register_lap_trigger(self, _trigger_ms: Any) -> Dict[str, Any] | None:
         with self._lap_timer_lock:
@@ -495,6 +500,20 @@ class IntegratedControlNode(Node):
             elapsed_seconds = round(elapsed / 1000.0, 2)
             lap_index = next_index + 1
             lap_finished = next_index >= 2
+
+            if lap_index == 1:
+                self._first_lap_traffic_command = random.choice(
+                    (COLOR_MAP["GREEN"], COLOR_MAP["GREEN_ARROW"])
+                )
+                if self._first_lap_traffic_command == COLOR_MAP["GREEN_ARROW"]:
+                    self.send_traffic_command(self._first_lap_traffic_command)
+            elif lap_index == 2 and self._first_lap_traffic_command is not None:
+                next_traffic_command = (
+                    COLOR_MAP["GREEN_ARROW"]
+                    if self._first_lap_traffic_command == COLOR_MAP["GREEN"]
+                    else COLOR_MAP["GREEN"]
+                )
+                self.send_traffic_command(next_traffic_command)
 
             if lap_finished:
                 self._lap_timer_finished = True
