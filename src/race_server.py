@@ -123,6 +123,8 @@ class ConsoleManager:
             f"Lap 1 Time      : {snapshot.get('race_lap1_time', '-')}",
             f"Lap 2 Time      : {snapshot.get('race_lap2_time', '-')}",
             f"Lap 3 Time      : {snapshot.get('race_lap3_time', '-')}",
+            f"Lap 4 Time      : {snapshot.get('race_lap4_time', '-')}",
+            f"Lap 5 Time      : {snapshot.get('race_lap5_time', '-')}",
             "",
             "Logs continue below this fixed dashboard area.",
         ]
@@ -151,6 +153,8 @@ def _status_snapshot(node) -> dict:
         "race_lap1_time": race_status.get("lap1_text", "-"),
         "race_lap2_time": race_status.get("lap2_text", "-"),
         "race_lap3_time": race_status.get("lap3_text", "-"),
+        "race_lap4_time": race_status.get("lap4_text", "-"),
+        "race_lap5_time": race_status.get("lap5_text", "-"),
         "devices": [
             {
                 "device_id": dev.device_id,
@@ -261,6 +265,7 @@ MAIN_EVENT_LOOP = None
 # =============================================================================
 class IntegratedControlNode(Node):
     MIN_LAP_INTERVAL_MS = 5_000.0
+    DEFAULT_MAX_LAPS = 3
 
     def __init__(self):
         super().__init__("integrated_control_node")
@@ -275,7 +280,8 @@ class IntegratedControlNode(Node):
         self._lap_timer_active = False
         self._lap_timer_finished = False
         self._lap_run_start_ms: float | None = None
-        self._lap_times_ms: list[float | None] = [None, None, None]
+        self._max_laps = self.DEFAULT_MAX_LAPS
+        self._lap_times_ms: list[float | None] = [None] * self._max_laps
         self._first_lap_traffic_command: int | None = None
         # 장치 식별자 키: (device_id, sensor_id) -> last_heartbeat_time
         self.device_heartbeats: Dict[Tuple[int, int], float] = {}
@@ -442,22 +448,29 @@ class IntegratedControlNode(Node):
             return
 
         status = str(payload.get("status", "")).upper()
+        try:
+            max_laps = int(payload.get("max_laps", self.DEFAULT_MAX_LAPS))
+        except (TypeError, ValueError):
+            max_laps = self.DEFAULT_MAX_LAPS
+        if max_laps < 1:
+            max_laps = self.DEFAULT_MAX_LAPS
         now_ms = (time.monotonic() - self.start_time) * 1000.0
-        self._update_lap_timer_state(status, now_ms)
+        self._update_lap_timer_state(status, now_ms, max_laps)
 
         with self._race_state_lock:
             self._latest_race_state = dict(payload)
 
-    def _update_lap_timer_state(self, status: str, now_ms: float) -> None:
+    def _update_lap_timer_state(self, status: str, now_ms: float, max_laps: int) -> None:
         with self._lap_timer_lock:
             previous = self._last_race_status
             self._last_race_status = status or previous
+            self._max_laps = max_laps
 
             if status == "RUNNING" and previous != "RUNNING":
                 self._lap_timer_active = True
                 self._lap_timer_finished = False
                 self._lap_run_start_ms = now_ms
-                self._lap_times_ms = [None, None, None]
+                self._lap_times_ms = [None] * self._max_laps
                 self._first_lap_traffic_command = None
                 return
 
@@ -465,7 +478,7 @@ class IntegratedControlNode(Node):
                 self._lap_timer_active = False
                 self._lap_timer_finished = False
                 self._lap_run_start_ms = None
-                self._lap_times_ms = [None, None, None]
+                self._lap_times_ms = [None] * self._max_laps
                 self._first_lap_traffic_command = None
 
     def _register_lap_trigger(self, _trigger_ms: Any) -> Dict[str, Any] | None:
@@ -499,7 +512,7 @@ class IntegratedControlNode(Node):
             self._lap_times_ms[next_index] = elapsed
             elapsed_seconds = round(elapsed / 1000.0, 2)
             lap_index = next_index + 1
-            lap_finished = next_index >= 2
+            lap_finished = next_index >= self._max_laps - 1
 
             if lap_index == 1:
                 self._first_lap_traffic_command = random.choice(
@@ -542,6 +555,7 @@ class IntegratedControlNode(Node):
                 lap_texts.append("-")
             else:
                 lap_texts.append(f"{(value / 1000.0):06.2f}s")
+        lap_texts.extend(["-"] * max(0, 5 - len(lap_texts)))
 
         current_team = state.get("current_team", {})
         if not isinstance(current_team, dict):
@@ -555,7 +569,7 @@ class IntegratedControlNode(Node):
             now_ms = (time.monotonic() - self.start_time) * 1000.0
             elapsed_value = max(0.0, (now_ms - lap_start_ms) / 1000.0)
         elif lap_finished:
-            last_value = lap_times_ms[2]
+            last_value = lap_times_ms[-1]
             if last_value is not None:
                 elapsed_value = max(0.0, last_value / 1000.0)
 
@@ -573,6 +587,8 @@ class IntegratedControlNode(Node):
             "lap1_text": lap_texts[0],
             "lap2_text": lap_texts[1],
             "lap3_text": lap_texts[2],
+            "lap4_text": lap_texts[3],
+            "lap5_text": lap_texts[4],
         }
 
 def heartbeat_monitor(node: IntegratedControlNode):
